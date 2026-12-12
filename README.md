@@ -226,7 +226,7 @@ await client.get_swarm(swarm_id) -> SwarmSummary
 #### Stimuli
 
 ```python
-await client.send_webhook(source, payload) -> dict
+await client.send_webhook(source, payload, secret) -> dict  # signs with the source's secret
 await client.list_stimuli(limit=None) -> StimulusListResponse
 await client.get_stimulus(stimulus_id) -> StimulusSummary
 ```
