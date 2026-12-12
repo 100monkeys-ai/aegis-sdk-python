@@ -1,5 +1,6 @@
 """AEGIS client for interacting with the orchestrator."""
 
+import os
 import json
 import time
 from typing import Any, Optional, List, AsyncGenerator, Dict, cast, Type
@@ -224,13 +225,28 @@ class AegisClient:
     # Dispatch Gateway (existing)
     # -----------------------------------------------------------------------
 
-    async def dispatch_gateway(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Dispatch a message to the inner loop gateway. POST /v1/dispatch-gateway"""
+    async def dispatch_gateway(
+        self, payload: Dict[str, Any], dispatch_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Dispatch a message to the inner loop gateway. POST /v1/dispatch-gateway
+
+        The gateway is an agent container's channel to the orchestrator that
+        launched it, and serves only calls carrying the execution's dispatch
+        token: ``dispatch_token``, or the ``AEGIS_DISPATCH_TOKEN`` the
+        orchestrator injects into the container. Without one, nothing is sent.
+        """
+        token = dispatch_token or os.environ.get("AEGIS_DISPATCH_TOKEN")
+        if not token:
+            raise ValueError(
+                "the dispatch gateway needs the execution's dispatch token: "
+                "pass dispatch_token, or run inside an agent container, where "
+                "AEGIS_DISPATCH_TOKEN is set"
+            )
         await self._ensure_token()
         response = await self._http_client.post(
             "/v1/dispatch-gateway",
             json=payload,
-            headers=self._auth_headers(),
+            headers={**self._auth_headers(), "X-Aegis-Dispatch-Token": token},
         )
         response.raise_for_status()
         return cast(Dict[str, Any], response.json())

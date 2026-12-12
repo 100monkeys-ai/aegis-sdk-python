@@ -135,8 +135,39 @@ async def test_dispatch_gateway():
     mock_response.raise_for_status = MagicMock()
     client._http_client.post = AsyncMock(return_value=mock_response)
 
-    result = await client.dispatch_gateway({"type": "generate"})
+    result = await client.dispatch_gateway({"type": "generate"}, dispatch_token="dt-1")
     assert result["result"] == "ok"
+    headers = client._http_client.post.call_args.kwargs["headers"]
+    assert headers["X-Aegis-Dispatch-Token"] == "dt-1"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_gateway_takes_the_token_from_the_container(monkeypatch):
+    # Inside an agent container the orchestrator injects AEGIS_DISPATCH_TOKEN.
+    monkeypatch.setenv("AEGIS_DISPATCH_TOKEN", "dt-env")
+    client = make_client()
+    client._ensure_token = AsyncMock()
+    client._access_token = "tok"
+    mock_response = MagicMock()
+    mock_response.json.return_value = {}
+    mock_response.raise_for_status = MagicMock()
+    client._http_client.post = AsyncMock(return_value=mock_response)
+
+    await client.dispatch_gateway({"type": "generate"})
+    headers = client._http_client.post.call_args.kwargs["headers"]
+    assert headers["X-Aegis-Dispatch-Token"] == "dt-env"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_gateway_without_a_token_is_refused_before_sending(monkeypatch):
+    monkeypatch.delenv("AEGIS_DISPATCH_TOKEN", raising=False)
+    client = make_client()
+    client._ensure_token = AsyncMock()
+    client._http_client.post = AsyncMock()
+
+    with pytest.raises(ValueError, match="AEGIS_DISPATCH_TOKEN"):
+        await client.dispatch_gateway({"type": "generate"})
+    client._http_client.post.assert_not_called()
 
 
 @pytest.mark.asyncio
