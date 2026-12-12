@@ -177,22 +177,42 @@ def test_client_does_not_post_stimuli():
 
 
 @pytest.mark.asyncio
-async def test_send_webhook():
+async def test_send_webhook_signs_the_exact_body_it_sends():
+    import hashlib
+    import hmac
+
     client = make_client()
     client._ensure_token = AsyncMock()
-    client._access_token = "tok"
     mock_response = MagicMock()
-    mock_response.json.return_value = {"ok": True}
+    mock_response.json.return_value = {"workflow": "deploy"}
     mock_response.raise_for_status = MagicMock()
     client._http_client.post = AsyncMock(return_value=mock_response)
 
-    result = await client.send_webhook("github", {"action": "push"})
-    assert result["ok"] is True
-    client._http_client.post.assert_called_once_with(
-        "/v1/webhooks/github",
-        json={"action": "push"},
-        headers={"Authorization": "Bearer tok"},
-    )
+    result = await client.send_webhook("my-ci", {"action": "push"}, secret="s3cret")
+    assert result["workflow"] == "deploy"
+
+    call = client._http_client.post.call_args
+    assert call.args[0] == "/v1/webhooks/my-ci"
+    body = call.kwargs["content"]
+    headers = call.kwargs["headers"]
+    expected = "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    assert headers["X-Aegis-Signature"] == expected
+    assert headers["Content-Type"] == "application/json"
+    # A webhook is authenticated by its signature; the caller's bearer
+    # token is not sent to it.
+    assert "Authorization" not in headers
+    client._ensure_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_send_webhook_requires_the_sources_secret():
+    client = make_client()
+    client._http_client.post = AsyncMock()
+    with pytest.raises(TypeError):
+        await client.send_webhook("my-ci", {"action": "push"})  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="secret"):
+        await client.send_webhook("my-ci", {"action": "push"}, secret="")
+    client._http_client.post.assert_not_called()
 
 
 @pytest.mark.asyncio

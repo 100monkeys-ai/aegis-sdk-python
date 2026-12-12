@@ -1,5 +1,7 @@
 """AEGIS client for interacting with the orchestrator."""
 
+import hashlib
+import hmac
 import os
 import json
 import time
@@ -255,13 +257,29 @@ class AegisClient:
     # Webhooks
     # -----------------------------------------------------------------------
 
-    async def send_webhook(self, source: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Send a webhook event. POST /v1/webhooks/{source}"""
-        await self._ensure_token()
+    async def send_webhook(
+        self, source: str, payload: Dict[str, Any], secret: str
+    ) -> Dict[str, Any]:
+        """Deliver a webhook to a registered source. POST /v1/webhooks/{source}
+
+        The delivery is signed the way the orchestrator verifies it:
+        ``X-Aegis-Signature: sha256=<hex HMAC-SHA256 of the raw body>``, keyed
+        with the source's secret (shown once when the source is registered).
+        The body is serialized once and those exact bytes are signed and
+        sent. A webhook is authenticated by its signature alone, so no bearer
+        token is sent.
+        """
+        if not secret:
+            raise ValueError("send_webhook needs the source's secret to sign the delivery")
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
         response = await self._http_client.post(
             f"/v1/webhooks/{source}",
-            json=payload,
-            headers=self._auth_headers(),
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Aegis-Signature": f"sha256={signature}",
+            },
         )
         response.raise_for_status()
         return cast(Dict[str, Any], response.json())
