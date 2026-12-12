@@ -252,19 +252,8 @@ class AegisClient:
         return cast(Dict[str, Any], response.json())
 
     # -----------------------------------------------------------------------
-    # Stimulus (existing)
+    # Webhooks
     # -----------------------------------------------------------------------
-
-    async def ingest_stimulus(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Ingest an external stimulus. POST /v1/stimuli"""
-        await self._ensure_token()
-        response = await self._http_client.post(
-            "/v1/stimuli",
-            json=payload,
-            headers=self._auth_headers(),
-        )
-        response.raise_for_status()
-        return cast(Dict[str, Any], response.json())
 
     async def send_webhook(self, source: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Send a webhook event. POST /v1/webhooks/{source}"""

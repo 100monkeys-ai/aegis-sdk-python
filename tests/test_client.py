@@ -170,18 +170,10 @@ async def test_dispatch_gateway_without_a_token_is_refused_before_sending(monkey
     client._http_client.post.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_ingest_stimulus():
-    client = make_client()
-    client._ensure_token = AsyncMock()
-    client._access_token = "tok"
-    mock_response = MagicMock()
-    mock_response.json.return_value = {"accepted": True}
-    mock_response.raise_for_status = MagicMock()
-    client._http_client.post = AsyncMock(return_value=mock_response)
-
-    result = await client.ingest_stimulus({"event": "test"})
-    assert result["accepted"] is True
+def test_client_does_not_post_stimuli():
+    # POST /v1/stimuli is not served by the orchestrator: it never had a
+    # stimulus service behind it and answered every call 503.
+    assert not hasattr(AegisClient, "ingest_stimulus")
 
 
 @pytest.mark.asyncio
