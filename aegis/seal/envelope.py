@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
-import json
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict
+
+import rfc8785
 
 from .crypto import Ed25519Key
 
@@ -18,28 +20,63 @@ def parse_iso8601_to_unix(timestamp_iso: str) -> int:
     return int(dt.timestamp())
 
 
+# The largest magnitude an I-JSON number may have (RFC 7493 section 2.2).
+IJSON_LIMIT = 2**53 - 1
+
+
+def assert_ijson(value: Any, path: str = "payload") -> None:
+    """Refuse a payload outside I-JSON (RFC 7493).
+
+    A number that is not finite or whose magnitude exceeds 2^53 - 1 cannot be
+    signed or verified (SEAL v1 RFC section 7.3). Raises ValueError.
+    """
+    if isinstance(value, bool):
+        return
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value) or abs(value) > IJSON_LIMIT:
+            raise ValueError(
+                f"{path} is outside I-JSON: {value} is not a finite number " "within +/-(2^53-1)"
+            )
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            assert_ijson(item, f"{path}[{i}]")
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            assert_ijson(v, f"{path}.{k}")
+
+
+def canonicalize(value: Any) -> bytes:
+    """The JSON Canonicalization Scheme (RFC 8785) serialization, as UTF-8.
+
+    Names sorted by UTF-16 code units at every level, ECMAScript number and
+    string serialization, no whitespace. Raises ValueError for a value JCS
+    cannot serialize.
+    """
+    try:
+        return rfc8785.dumps(value)
+    except rfc8785.CanonicalizationError as exc:
+        raise ValueError(f"JCS cannot serialize the value: {exc}") from exc
+
+
 def create_canonical_message(
     security_token: str,
     payload: Dict[str, Any],
     timestamp_unix: int,
 ) -> bytes:
-    """Construct a deterministic byte sequence for signing/verification.
+    """The bytes an envelope's signature covers (SEAL v1 RFC section 7.3).
 
-    Produces a UTF-8 encoded JSON object with sorted keys and no whitespace,
-    as required by the SEAL v1 specification.
+    The JCS serialization of {payload, security_token, timestamp}, the
+    timestamp in Unix seconds, as UTF-8. A payload outside I-JSON is refused
+    with ValueError.
     """
-    message: Dict[str, Any] = {
-        "security_token": security_token,
-        "payload": payload,
-        "timestamp": timestamp_unix,
-    }
-    canonical_json = json.dumps(
-        message,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
+    assert_ijson(payload)
+    return canonicalize(
+        {
+            "payload": payload,
+            "security_token": security_token,
+            "timestamp": timestamp_unix,
+        }
     )
-    return canonical_json.encode("utf-8")
 
 
 def create_seal_envelope(
