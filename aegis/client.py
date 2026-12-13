@@ -1,5 +1,8 @@
 """AEGIS client for interacting with the orchestrator."""
 
+import hashlib
+import hmac
+import os
 import json
 import time
 from typing import Any, Optional, List, AsyncGenerator, Dict, cast, Type
@@ -224,39 +227,59 @@ class AegisClient:
     # Dispatch Gateway (existing)
     # -----------------------------------------------------------------------
 
-    async def dispatch_gateway(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Dispatch a message to the inner loop gateway. POST /v1/dispatch-gateway"""
+    async def dispatch_gateway(
+        self, payload: Dict[str, Any], dispatch_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Dispatch a message to the inner loop gateway. POST /v1/dispatch-gateway
+
+        The gateway is an agent container's channel to the orchestrator that
+        launched it, and serves only calls carrying the execution's dispatch
+        token: ``dispatch_token``, or the ``AEGIS_DISPATCH_TOKEN`` the
+        orchestrator injects into the container. Without one, nothing is sent.
+        """
+        token = dispatch_token or os.environ.get("AEGIS_DISPATCH_TOKEN")
+        if not token:
+            raise ValueError(
+                "the dispatch gateway needs the execution's dispatch token: "
+                "pass dispatch_token, or run inside an agent container, where "
+                "AEGIS_DISPATCH_TOKEN is set"
+            )
         await self._ensure_token()
         response = await self._http_client.post(
             "/v1/dispatch-gateway",
             json=payload,
-            headers=self._auth_headers(),
+            headers={**self._auth_headers(), "X-Aegis-Dispatch-Token": token},
         )
         response.raise_for_status()
         return cast(Dict[str, Any], response.json())
 
     # -----------------------------------------------------------------------
-    # Stimulus (existing)
+    # Webhooks
     # -----------------------------------------------------------------------
 
-    async def ingest_stimulus(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Ingest an external stimulus. POST /v1/stimuli"""
-        await self._ensure_token()
-        response = await self._http_client.post(
-            "/v1/stimuli",
-            json=payload,
-            headers=self._auth_headers(),
-        )
-        response.raise_for_status()
-        return cast(Dict[str, Any], response.json())
+    async def send_webhook(
+        self, source: str, payload: Dict[str, Any], secret: str
+    ) -> Dict[str, Any]:
+        """Deliver a webhook to a registered source. POST /v1/webhooks/{source}
 
-    async def send_webhook(self, source: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Send a webhook event. POST /v1/webhooks/{source}"""
-        await self._ensure_token()
+        The delivery is signed the way the orchestrator verifies it:
+        ``X-Aegis-Signature: sha256=<hex HMAC-SHA256 of the raw body>``, keyed
+        with the source's secret (shown once when the source is registered).
+        The body is serialized once and those exact bytes are signed and
+        sent. A webhook is authenticated by its signature alone, so no bearer
+        token is sent.
+        """
+        if not secret:
+            raise ValueError("send_webhook needs the source's secret to sign the delivery")
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
         response = await self._http_client.post(
             f"/v1/webhooks/{source}",
-            json=payload,
-            headers=self._auth_headers(),
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Aegis-Signature": f"sha256={signature}",
+            },
         )
         response.raise_for_status()
         return cast(Dict[str, Any], response.json())
