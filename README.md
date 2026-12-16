@@ -270,6 +270,17 @@ await client.invoke_seal(payload) -> dict
 await client.list_seal_tools(security_context=None) -> SealToolsResponse
 ```
 
+Inside an agent container, the run's own SEAL session is in its environment (`AEGIS_SEAL_TOKEN`, `AEGIS_SEAL_PRIVATE_KEY`, `AEGIS_ORCHESTRATOR_URL`). `SEALClient.from_env()` signs each call with it and sends it to the orchestrator's `/v1/seal/invoke`, with no attestation:
+
+```python
+from aegis.seal import SEALClient
+
+seal = SEALClient.from_env()
+result = await seal.call_tool("fs.read", {"path": "/workspace/notes.md"})
+```
+
+A refusal raises `SEALError` with the orchestrator's code and message, and its HTTP status as `status_code`.
+
 #### Dispatch Gateway
 
 ```python

@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 import httpx
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .crypto import Ed25519Key
 from .envelope import create_seal_envelope
@@ -50,6 +53,43 @@ class SEALClient:
         self._security_token: Optional[str] = None
         self._expires_at: Optional[str] = None
         self._session_id: Optional[str] = None
+        # Set by from_env: calls go to the orchestrator's /v1/seal/invoke,
+        # which answers the tool's result as the body, or a refusal.
+        self._issued = False
+
+    @classmethod
+    def from_env(cls, environ: Optional[Mapping[str, str]] = None) -> "SEALClient":
+        """A client for the SEAL session a run's container is issued at start.
+
+        The orchestrator starts every agent container with its session:
+        ``AEGIS_SEAL_TOKEN`` (the security token), ``AEGIS_SEAL_PRIVATE_KEY``
+        (the session's Ed25519 private key, base64) and
+        ``AEGIS_ORCHESTRATOR_URL``. The client signs each call with that key
+        and sends it to the orchestrator's ``/v1/seal/invoke``; it does not
+        attest. ``environ`` defaults to ``os.environ``.
+        """
+        env = os.environ if environ is None else environ
+
+        def required(name: str) -> str:
+            value = env.get(name, "")
+            if not value:
+                raise SEALError(f"{name} is not set: this process was not issued a SEAL session")
+            return value
+
+        url = required("AEGIS_ORCHESTRATOR_URL")
+        token = required("AEGIS_SEAL_TOKEN")
+        encoded_key = required("AEGIS_SEAL_PRIVATE_KEY")
+        try:
+            seed = base64.b64decode(encoded_key, validate=True)
+            private_key = Ed25519PrivateKey.from_private_bytes(seed)
+        except (binascii.Error, ValueError) as e:
+            raise SEALError("AEGIS_SEAL_PRIVATE_KEY is not a base64 Ed25519 private key") from e
+
+        client = cls(url, workload_id="", security_scope="")
+        client._key = Ed25519Key(private_key)
+        client._security_token = token
+        client._issued = True
+        return client
 
     async def attest(self) -> AttestationResult:
         """Perform the attestation handshake with the SEAL Gateway."""
@@ -105,6 +145,9 @@ class SEALClient:
                 json=envelope,
             )
 
+        if self._issued:
+            return self._orchestrator_answer(response)
+
         if not response.is_success:
             try:
                 error_data: Dict[str, Any] = response.json()
@@ -122,6 +165,23 @@ class SEALClient:
             raise SEALError(f"MCP Tool Error: {payload['error']}")
 
         return payload.get("result", {})  # type: ignore[no-any-return]
+
+    @staticmethod
+    def _orchestrator_answer(response: httpx.Response) -> Dict[str, Any]:
+        """The orchestrator's answer: the tool's result, or its refusal
+        ``{"status", "error": {"code", "message"}}`` raised as a SEALError."""
+        if not response.is_success:
+            try:
+                error: Dict[str, Any] = response.json().get("error", {})
+                code, message = error["code"], error["message"]
+            except (ValueError, KeyError, AttributeError):
+                raise SEALError(
+                    f"SEAL call failed with HTTP {response.status_code}",
+                    status_code=response.status_code,
+                ) from None
+            raise SEALError(f"{code}: {message}", status_code=response.status_code)
+        result: Dict[str, Any] = response.json()
+        return result
 
     def erase(self) -> None:
         """Zero out the ephemeral private key bytes."""
