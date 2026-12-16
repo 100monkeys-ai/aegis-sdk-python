@@ -463,3 +463,75 @@ def test_seal_client_erase() -> None:
 def test_seal_client_erase_no_key() -> None:
     client = SEALClient("http://gateway.example.com", "wl-123", "code-assistant")
     client.erase()  # Should not raise
+
+
+# ---------------------------------------------------------------------------
+# SEALClient.from_env: the session a run's container is issued at start
+# ---------------------------------------------------------------------------
+
+
+def _issued_env(key: Ed25519Key) -> Dict[str, str]:
+    seed = key._private_key.private_bytes_raw()  # type: ignore[union-attr]
+    return {
+        "AEGIS_ORCHESTRATOR_URL": "http://orchestrator.internal:8088/",
+        "AEGIS_SEAL_TOKEN": "issued-token",
+        "AEGIS_SEAL_PRIVATE_KEY": base64.b64encode(seed).decode(),
+    }
+
+
+@pytest.mark.asyncio
+async def test_from_env_calls_the_orchestrators_invoke_with_the_issued_token_and_key() -> None:
+    key = Ed25519Key.generate()
+    client = SEALClient.from_env(_issued_env(key))
+    mock_class, mock_response = _make_mock_http_client(
+        {"content": [{"type": "text", "text": "ok"}]}
+    )
+    with patch("aegis.seal.client.httpx.AsyncClient", mock_class):
+        result = await client.call_tool("fs.read", {"path": "/workspace/a.txt"})
+
+    assert result == {"content": [{"type": "text", "text": "ok"}]}
+    post = mock_class.return_value.__aenter__.return_value.post
+    url = post.call_args.args[0]
+    envelope = post.call_args.kwargs["json"]
+    assert url == "http://orchestrator.internal:8088/v1/seal/invoke"
+    assert envelope["security_token"] == "issued-token"
+    payload = verify_seal_envelope(envelope, key.get_public_key_bytes())
+    assert payload["params"] == {"name": "fs.read", "arguments": {"path": "/workspace/a.txt"}}
+
+
+@pytest.mark.asyncio
+async def test_from_env_raises_the_orchestrators_refusal() -> None:
+    client = SEALClient.from_env(_issued_env(Ed25519Key.generate()))
+    mock_class, mock_response = _make_mock_http_client(
+        {
+            "protocol": "seal/v1",
+            "request_id": "r-1",
+            "status": "policy_violation",
+            "error": {"code": "TOOL_NOT_PERMITTED", "message": "cmd.run is not permitted"},
+        },
+        is_success=False,
+    )
+    mock_response.status_code = 403
+    with patch("aegis.seal.client.httpx.AsyncClient", mock_class):
+        with pytest.raises(
+            SEALError, match="TOOL_NOT_PERMITTED: cmd.run is not permitted"
+        ) as refused:
+            await client.call_tool("cmd.run", {"command": "true"})
+    assert refused.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "missing", ["AEGIS_ORCHESTRATOR_URL", "AEGIS_SEAL_TOKEN", "AEGIS_SEAL_PRIVATE_KEY"]
+)
+def test_from_env_names_a_missing_variable(missing: str) -> None:
+    env = _issued_env(Ed25519Key.generate())
+    del env[missing]
+    with pytest.raises(SEALError, match=missing):
+        SEALClient.from_env(env)
+
+
+def test_from_env_refuses_a_key_that_is_not_an_ed25519_seed() -> None:
+    env = _issued_env(Ed25519Key.generate())
+    env["AEGIS_SEAL_PRIVATE_KEY"] = base64.b64encode(b"short").decode()
+    with pytest.raises(SEALError, match="AEGIS_SEAL_PRIVATE_KEY"):
+        SEALClient.from_env(env)
