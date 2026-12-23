@@ -6,6 +6,7 @@ import os
 import json
 import time
 from typing import Any, Optional, List, AsyncGenerator, Dict, cast, Type
+from urllib.parse import quote
 
 import httpx
 
@@ -58,6 +59,24 @@ from .types import (
     WorkflowVersionListResponse,
 )
 from .uploads import FileSource, attach_to_volume as _attach_to_volume
+
+
+def _seg(value: Any) -> str:
+    """One path segment of a REST route, percent-encoded, so a name or id
+    cannot add segments, a query or a fragment to the route it is put in
+    (aegis-architecture ITEM-317)."""
+    return quote(str(value), safe="")
+
+
+def _segments(path: str) -> str:
+    """A relative ``/``-separated path (a secret's, or an execution file's),
+    each segment percent-encoded. Empty, ``.`` and ``..`` segments are
+    refused, so the path cannot climb out of the route it is put in
+    (aegis-architecture ITEM-317)."""
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"Invalid path {path!r}: empty, '.' and '..' segments are not allowed.")
+    return "/".join(quote(part, safe="") for part in parts)
 
 
 class AegisClient:
@@ -168,7 +187,7 @@ class AegisClient:
             params["token"] = token
         async with self._http_client.stream(
             "GET",
-            f"/v1/executions/{execution_id}/stream",
+            f"/v1/executions/{_seg(execution_id)}/stream",
             params=params,
             headers=self._auth_headers(),
         ) as response:
@@ -274,7 +293,7 @@ class AegisClient:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
         response = await self._http_client.post(
-            f"/v1/webhooks/{source}",
+            f"/v1/webhooks/{_seg(source)}",
             content=body,
             headers={
                 "Content-Type": "application/json",
@@ -302,7 +321,7 @@ class AegisClient:
         if offset is not None:
             params["offset"] = str(offset)
         response = await self._http_client.get(
-            f"/v1/workflows/executions/{execution_id}/logs",
+            f"/v1/workflows/executions/{_seg(execution_id)}/logs",
             params=params,
             headers=self._auth_headers(),
         )
@@ -316,7 +335,7 @@ class AegisClient:
         await self._ensure_token()
         async with self._http_client.stream(
             "GET",
-            f"/v1/workflows/executions/{execution_id}/logs/stream",
+            f"/v1/workflows/executions/{_seg(execution_id)}/logs/stream",
             headers=self._auth_headers(),
         ) as response:
             response.raise_for_status()
@@ -361,7 +380,7 @@ class AegisClient:
         """Suspend a tenant. POST /v1/admin/tenants/{slug}/suspend"""
         await self._ensure_token()
         response = await self._http_client.post(
-            f"/v1/admin/tenants/{slug}/suspend",
+            f"/v1/admin/tenants/{_seg(slug)}/suspend",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -371,7 +390,7 @@ class AegisClient:
         """Soft-delete a tenant. DELETE /v1/admin/tenants/{slug}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/admin/tenants/{slug}",
+            f"/v1/admin/tenants/{_seg(slug)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -417,7 +436,7 @@ class AegisClient:
         """Delete a rate limit override. DELETE /v1/admin/rate-limits/overrides/{id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/admin/rate-limits/overrides/{override_id}",
+            f"/v1/admin/rate-limits/overrides/{_seg(override_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -491,7 +510,7 @@ class AegisClient:
         """Get agent details. GET /v1/agents/{id}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/agents/{agent_id}",
+            f"/v1/agents/{_seg(agent_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -525,7 +544,7 @@ class AegisClient:
         """Update an agent. PATCH /v1/agents/{id}"""
         await self._ensure_token()
         response = await self._http_client.patch(
-            f"/v1/agents/{agent_id}",
+            f"/v1/agents/{_seg(agent_id)}",
             json=update,
             headers=self._auth_headers(),
         )
@@ -536,7 +555,7 @@ class AegisClient:
         """Delete an agent. DELETE /v1/agents/{id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/agents/{agent_id}",
+            f"/v1/agents/{_seg(agent_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -546,7 +565,7 @@ class AegisClient:
         """Look up an agent by name. GET /v1/agents/lookup/{name}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/agents/lookup/{name}",
+            f"/v1/agents/lookup/{_seg(name)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -575,7 +594,7 @@ class AegisClient:
         if attachments:
             payload["attachments"] = [ref.model_dump(exclude_none=True) for ref in attachments]
         response = await self._http_client.post(
-            f"/v1/agents/{agent_id}/execute",
+            f"/v1/agents/{_seg(agent_id)}/execute",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -591,7 +610,7 @@ class AegisClient:
         if limit is not None:
             params["limit"] = str(limit)
         response = await self._http_client.get(
-            f"/v1/agents/{agent_id}/versions",
+            f"/v1/agents/{_seg(agent_id)}/versions",
             params=params,
             headers=self._auth_headers(),
         )
@@ -602,7 +621,7 @@ class AegisClient:
         """Update agent scope. PATCH /v1/agents/{id}/scope"""
         await self._ensure_token()
         response = await self._http_client.patch(
-            f"/v1/agents/{agent_id}/scope",
+            f"/v1/agents/{_seg(agent_id)}/scope",
             json={"scope": scope},
             headers=self._auth_headers(),
         )
@@ -614,7 +633,7 @@ class AegisClient:
         await self._ensure_token()
         async with self._http_client.stream(
             "GET",
-            f"/v1/agents/{agent_id}/events",
+            f"/v1/agents/{_seg(agent_id)}/events",
             headers=self._auth_headers(),
         ) as response:
             response.raise_for_status()
@@ -665,7 +684,7 @@ class AegisClient:
         """Get execution details. GET /v1/executions/{id}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/executions/{execution_id}",
+            f"/v1/executions/{_seg(execution_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -680,7 +699,7 @@ class AegisClient:
         if reason is not None:
             payload["reason"] = reason
         response = await self._http_client.post(
-            f"/v1/executions/{execution_id}/cancel",
+            f"/v1/executions/{_seg(execution_id)}/cancel",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -691,7 +710,7 @@ class AegisClient:
         """Delete an execution. DELETE /v1/executions/{id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/executions/{execution_id}",
+            f"/v1/executions/{_seg(execution_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -701,7 +720,7 @@ class AegisClient:
         """Download a file from an execution. GET /v1/executions/{id}/files/{path}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/executions/{execution_id}/files/{path}",
+            f"/v1/executions/{_seg(execution_id)}/files/{_segments(path)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -738,7 +757,7 @@ class AegisClient:
         """Get workflow details. GET /v1/workflows/{name}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/workflows/{name}",
+            f"/v1/workflows/{_seg(name)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -750,7 +769,7 @@ class AegisClient:
         headers = self._auth_headers()
         headers["Accept"] = "text/plain"
         response = await self._http_client.get(
-            f"/v1/workflows/{name}/yaml",
+            f"/v1/workflows/{_seg(name)}/yaml",
             headers=headers,
         )
         response.raise_for_status()
@@ -784,7 +803,7 @@ class AegisClient:
         """Delete a workflow. DELETE /v1/workflows/{name}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/workflows/{name}",
+            f"/v1/workflows/{_seg(name)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -799,7 +818,7 @@ class AegisClient:
         if limit is not None:
             params["limit"] = str(limit)
         response = await self._http_client.get(
-            f"/v1/workflows/{name}/versions",
+            f"/v1/workflows/{_seg(name)}/versions",
             params=params,
             headers=self._auth_headers(),
         )
@@ -810,7 +829,7 @@ class AegisClient:
         """Update workflow scope. PATCH /v1/workflows/{name}/scope"""
         await self._ensure_token()
         response = await self._http_client.patch(
-            f"/v1/workflows/{name}/scope",
+            f"/v1/workflows/{_seg(name)}/scope",
             json={"scope": scope},
             headers=self._auth_headers(),
         )
@@ -831,7 +850,7 @@ class AegisClient:
         if context_overrides is not None:
             payload["context_overrides"] = context_overrides
         response = await self._http_client.post(
-            f"/v1/workflows/{name}/run",
+            f"/v1/workflows/{_seg(name)}/run",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -863,7 +882,7 @@ class AegisClient:
         if attachments:
             payload["attachments"] = [ref.model_dump(exclude_none=True) for ref in attachments]
         response = await self._http_client.post(
-            f"/v1/workflows/{workflow_name}/execute",
+            f"/v1/workflows/{_seg(workflow_name)}/execute",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -901,7 +920,7 @@ class AegisClient:
         """Get workflow execution details. GET /v1/workflows/executions/{id}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/workflows/executions/{execution_id}",
+            f"/v1/workflows/executions/{_seg(execution_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -911,7 +930,7 @@ class AegisClient:
         """Delete a workflow execution. DELETE /v1/workflows/executions/{id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/workflows/executions/{execution_id}",
+            f"/v1/workflows/executions/{_seg(execution_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -929,7 +948,7 @@ class AegisClient:
         if payload is not None:
             body["payload"] = payload
         response = await self._http_client.post(
-            f"/v1/workflows/executions/{execution_id}/signal",
+            f"/v1/workflows/executions/{_seg(execution_id)}/signal",
             json=body,
             headers=self._auth_headers(),
         )
@@ -945,7 +964,7 @@ class AegisClient:
         if reason is not None:
             payload["reason"] = reason
         response = await self._http_client.post(
-            f"/v1/workflows/executions/{execution_id}/cancel",
+            f"/v1/workflows/executions/{_seg(execution_id)}/cancel",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -988,7 +1007,7 @@ class AegisClient:
         """Get volume details. GET /v1/volumes/{id}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/volumes/{volume_id}",
+            f"/v1/volumes/{_seg(volume_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -998,7 +1017,7 @@ class AegisClient:
         """Rename a volume. PATCH /v1/volumes/{id}"""
         await self._ensure_token()
         response = await self._http_client.patch(
-            f"/v1/volumes/{volume_id}",
+            f"/v1/volumes/{_seg(volume_id)}",
             json={"label": label},
             headers=self._auth_headers(),
         )
@@ -1009,7 +1028,7 @@ class AegisClient:
         """Delete a volume. DELETE /v1/volumes/{id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/volumes/{volume_id}",
+            f"/v1/volumes/{_seg(volume_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1032,7 +1051,7 @@ class AegisClient:
         if path is not None:
             params["path"] = path
         response = await self._http_client.get(
-            f"/v1/volumes/{volume_id}/files",
+            f"/v1/volumes/{_seg(volume_id)}/files",
             params=params,
             headers=self._auth_headers(),
         )
@@ -1043,7 +1062,7 @@ class AegisClient:
         """Download a file from a volume. GET /v1/volumes/{id}/files/download"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/volumes/{volume_id}/files/download",
+            f"/v1/volumes/{_seg(volume_id)}/files/download",
             params={"path": path},
             headers=self._auth_headers(),
         )
@@ -1095,7 +1114,7 @@ class AegisClient:
         await self._ensure_token()
         headers = self._auth_headers()
         response = await self._http_client.post(
-            f"/v1/volumes/{volume_id}/files/upload",
+            f"/v1/volumes/{_seg(volume_id)}/files/upload",
             data={"path": path},
             files={"file": (filename, file_content)},
             headers=headers,
@@ -1107,7 +1126,7 @@ class AegisClient:
         """Create a directory in a volume. POST /v1/volumes/{id}/files/mkdir"""
         await self._ensure_token()
         response = await self._http_client.post(
-            f"/v1/volumes/{volume_id}/files/mkdir",
+            f"/v1/volumes/{_seg(volume_id)}/files/mkdir",
             json={"path": path},
             headers=self._auth_headers(),
         )
@@ -1118,7 +1137,7 @@ class AegisClient:
         """Move a file or directory within a volume. POST /v1/volumes/{id}/files/move"""
         await self._ensure_token()
         response = await self._http_client.post(
-            f"/v1/volumes/{volume_id}/files/move",
+            f"/v1/volumes/{_seg(volume_id)}/files/move",
             json={"from": from_path, "to": to_path},
             headers=self._auth_headers(),
         )
@@ -1129,7 +1148,7 @@ class AegisClient:
         """Delete a file or directory in a volume. DELETE /v1/volumes/{id}/files"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/volumes/{volume_id}/files",
+            f"/v1/volumes/{_seg(volume_id)}/files",
             params={"path": path},
             headers=self._auth_headers(),
         )
@@ -1216,7 +1235,7 @@ class AegisClient:
         """Get credential details. GET /v1/credentials/{id}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/credentials/{credential_id}",
+            f"/v1/credentials/{_seg(credential_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1226,7 +1245,7 @@ class AegisClient:
         """Revoke a credential. DELETE /v1/credentials/{id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/credentials/{credential_id}",
+            f"/v1/credentials/{_seg(credential_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1246,7 +1265,7 @@ class AegisClient:
         if provider_params is not None:
             payload["provider_params"] = provider_params
         response = await self._http_client.post(
-            f"/v1/credentials/{credential_id}/rotate",
+            f"/v1/credentials/{_seg(credential_id)}/rotate",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -1257,7 +1276,7 @@ class AegisClient:
         """List grants for a credential. GET /v1/credentials/{id}/grants"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/credentials/{credential_id}/grants",
+            f"/v1/credentials/{_seg(credential_id)}/grants",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1278,7 +1297,7 @@ class AegisClient:
         if workflow_name is not None:
             payload["workflow_name"] = workflow_name
         response = await self._http_client.post(
-            f"/v1/credentials/{credential_id}/grants",
+            f"/v1/credentials/{_seg(credential_id)}/grants",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -1289,7 +1308,7 @@ class AegisClient:
         """Revoke a credential grant. DELETE /v1/credentials/{id}/grants/{grant_id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/credentials/{credential_id}/grants/{grant_id}",
+            f"/v1/credentials/{_seg(credential_id)}/grants/{_seg(grant_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1317,7 +1336,7 @@ class AegisClient:
         """Get a secret value. GET /v1/secrets/{path}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/secrets/{path}",
+            f"/v1/secrets/{_segments(path)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1335,7 +1354,7 @@ class AegisClient:
         if encoding is not None:
             payload["encoding"] = encoding
         response = await self._http_client.put(
-            f"/v1/secrets/{path}",
+            f"/v1/secrets/{_segments(path)}",
             json=payload,
             headers=self._auth_headers(),
         )
@@ -1346,7 +1365,7 @@ class AegisClient:
         """Delete a secret. DELETE /v1/secrets/{path}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/secrets/{path}",
+            f"/v1/secrets/{_segments(path)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1389,7 +1408,7 @@ class AegisClient:
         """Revoke an API key. DELETE /v1/api-keys/{id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/api-keys/{key_id}",
+            f"/v1/api-keys/{_seg(key_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1428,7 +1447,7 @@ class AegisClient:
         """Remove a colony member. DELETE /v1/colony/members/{user_id}"""
         await self._ensure_token()
         response = await self._http_client.delete(
-            f"/v1/colony/members/{user_id}",
+            f"/v1/colony/members/{_seg(user_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1438,7 +1457,7 @@ class AegisClient:
         """Update a member's role. PATCH /v1/colony/members/{user_id}"""
         await self._ensure_token()
         response = await self._http_client.patch(
-            f"/v1/colony/members/{user_id}",
+            f"/v1/colony/members/{_seg(user_id)}",
             json={"role": role},
             headers=self._auth_headers(),
         )
@@ -1597,7 +1616,7 @@ class AegisClient:
         """Get swarm details. GET /v1/swarms/{id}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/swarms/{swarm_id}",
+            f"/v1/swarms/{_seg(swarm_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()
@@ -1625,7 +1644,7 @@ class AegisClient:
         """Get stimulus details. GET /v1/stimuli/{id}"""
         await self._ensure_token()
         response = await self._http_client.get(
-            f"/v1/stimuli/{stimulus_id}",
+            f"/v1/stimuli/{_seg(stimulus_id)}",
             headers=self._auth_headers(),
         )
         response.raise_for_status()

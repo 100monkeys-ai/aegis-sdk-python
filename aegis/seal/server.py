@@ -28,6 +28,13 @@ def verify_seal_envelope(
     3. Reconstructs the canonical message.
     4. Cryptographically verifies the Ed25519 signature.
 
+    It does not verify ``security_token`` or detect replay. The caller must
+    still verify the security token (its signature, issuer, audience, expiry,
+    and that it binds ``public_key_bytes``) and refuse an envelope seen
+    before within the window, for example by caching its signature until the
+    window passes. Without both, a valid envelope can be replayed for
+    ``max_age_seconds`` (aegis-architecture ITEM-317, as ITEM-313).
+
     Raises:
         SEALError: If any verification step fails.
     """
